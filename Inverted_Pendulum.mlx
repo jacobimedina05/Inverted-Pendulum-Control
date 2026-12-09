@@ -1,0 +1,87 @@
+%initial constraints
+M = 0.5;
+m = 0.2;
+b = 0.1;
+l = 0.3;
+I = 0.006;
+g = 9.8;
+
+%Error scaling factors
+x_max = 0.2;
+x_dot_max = 1;
+theta_max = .05; 
+theta_dot_max = 1;
+force_max = 10;
+
+%visualizing the response
+x0 = [0; 0; .1; 0];
+t = 0:0.01:10;
+
+%Bryson's theory
+Q = [1/x_max^2, 0, 0, 0; 0, 1/x_dot_max^2, 0, 0; 0, 0, 1/theta_max^2, 0; 0, 0, 0, 1/theta_dot_max^2];
+R = 1/force_max^2;
+
+%function calls
+sys = get_pendulum_code(M, m, b, l, I, g);
+poles_pre = eig(sys);
+K = lqr(sys.A, sys.B, Q, R);
+poles_post = eig(sys.A - sys.B * K);
+
+[t_nl, x_nl] = ode45(@(t, x) get_nonlin_pendulum_code(t, x, K, M, m, b, l, I, g, force_max), t, x0);
+
+%Graphing the linear model
+sys_model = ss(sys.A - sys.B * K, sys.B, sys.C, sys.D);
+%sys_model.OutputName = {'Position (m)', 'Angle (rad)'}
+%initial(sys_model, x0, t)
+%grid on
+
+%comparing linear and nonlinear models
+[y_lin, t_lin] = initial(sys_model, x0, t);
+
+plot(t_lin, y_lin(:, 2), 'b-'); hold on;
+plot(t_nl,  x_nl(:, 3),  'r--', 'LineWidth', 1.8);
+grid on;
+
+xlabel('Time (s)');
+ylabel('Pendulum Angle');
+legend('Linear Model', 'Nonlinear Model (with Motor Limit)');
+title('Linear vs. Nonlinear Response');
+
+%limits found from testing graph
+xlim([-0.20 5])
+ylim([-0.02 0.015])
+
+
+
+%functions
+function pendulum_system = get_pendulum_code(M, m, b, l, I, g)
+q = ((M + m) * (I + m * l^2) - (m * l)^2); %constant term
+A = [0, 1, 0, 0; 0, -(I + m * l^2) * b / q, -(m^2 * g * l^2) / q, 0; 0, 0, 0, 1; 0, (m * l * b) / q, ((M + m) * m * g * l) / q, 0];
+B = [0; (I + m * l^2) / q; 0; -m * l / q];
+C = [1, 0, 0, 0; 0, 0, 1, 0];
+D = [0; 0];
+
+pendulum_system = ss(A, B, C, D);
+set(pendulum_system, 'StateName',  {'x', 'x_dot', 'phi', 'phi_dot'});
+set(pendulum_system, 'InputName',  {'u'});
+set(pendulum_system, 'OutputName', {'x', 'phi'});
+end
+
+function nonlinear_pendulum_system = get_nonlin_pendulum_code(t, x, K, M, m, b, l, I, g, force_max)
+position = x(1);
+velocity = x(2);
+phi = x(3);
+phi_dot = x(4);
+q = (M + m) * (I + m * l^2) - (m * l * cos(phi))^2; %constant term
+
+u = -K * x; %governing statement with end clamps determined
+if u > force_max
+    u = force_max;
+elseif u < -force_max
+    u = -force_max;
+end
+
+x_double_dot = ((I + m * l^2) * (u - b * velocity + m * l * phi_dot^2 * sin(phi)) - (m * l * cos(phi)) * (m * g *l * sin(phi))) / q;
+phi_double_dot = ((M + m) * (m * g * l * sin(phi)) - (m * l * cos(phi)) * (u - b * velocity + m * l * phi_dot^2 * sin(phi))) / q;
+nonlinear_pendulum_system = [velocity; x_double_dot; phi_dot; phi_double_dot];
+end
